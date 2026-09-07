@@ -304,6 +304,21 @@ def monitor_workarea_for_window(win: Wnck.Window) -> tuple[int, int, int, int, i
     return monitor_workarea_at(fx + fw // 2, fy + fh // 2)
 
 
+def all_workareas() -> list[tuple[int, int, int, int]]:
+    """Áreas de trabajo (x, y, w, h) de todos los monitores conectados."""
+    display = Gdk.Display.get_default()
+    areas: list[tuple[int, int, int, int]] = []
+    if display is None:
+        return areas
+    for i in range(display.get_n_monitors()):
+        mon = display.get_monitor(i)
+        if mon is None:
+            continue
+        wa = mon.get_workarea()
+        areas.append((wa.x, wa.y, wa.width, wa.height))
+    return areas
+
+
 def pointer_position() -> tuple[int, int]:
     """Posición global del puntero (coordenadas de pantalla)."""
     display = Gdk.Display.get_default()

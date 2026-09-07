@@ -36,6 +36,9 @@ _CSD_APPS: dict[str, tuple[int, int, int]] = {
     "google-chrome": (40, 60, 40),
     "chromium":      (40, 60, 40),
     "chatgpt":       (40, 60, 40),  # Codex desktop: WM_CLASS = Chatgpt
+    # Claude for Desktop: WM_CLASS = com.anthropic.Claude; botones de 32 px
+    # (minimizar/maximizar/cerrar) pegados al borde derecho, sin sombra CSD.
+    "com.anthropic.claude": (32, 40, 40),
 }
 
 # Configuración de openbox cacheada; se puede refrescar si cambia rc.xml.

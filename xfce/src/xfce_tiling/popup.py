@@ -1,7 +1,9 @@
-"""Ventana emergente con la rejilla de zonas de tiling.
+"""Ventana emergente con la rejilla de zonas de tiling (dos pasos).
 
-Muestra una vista en miniatura de cada zona (estilo "Snap Layouts" de
-Windows 11). Al hacer clic se coloca la ventana objetivo en esa zona.
+Arriba: fila de categorías (Medios, Tercios, Cuartos, Sextos, Novenos,
+Dobles). Abajo: detalle de la categoría activa, que se reemplaza al
+pasar el puntero o hacer clic (estilo "Snap Layouts" de Windows 11).
+Al hacer clic en una zona se coloca la ventana objetivo en esa zona.
 """
 
 from __future__ import annotations
@@ -12,8 +14,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
-from . import wm
-from .layouts import Zone, zones_for_monitor
+from . import placement, wm
+from .layouts import CATEGORY_TITLES, Zone, categories, category_blocks, category_rows, zones_for_monitor
 
 _CELL_W = 52
 _CELL_H = 34
@@ -37,12 +39,17 @@ class TilingPopup(Gtk.Window):
         self.set_accept_focus(modal)
         self.set_name("xfce-tiling-popup")
 
-        # Resolución del monitor donde está la ventana -> juego de zonas.
-        mw, mh, wax, way, waw, wah = wm.monitor_workarea_for_window(target)
+        # Resolución del monitor donde está la ventana -> área de trabajo.
+        # Desde T8 el juego es el mismo (57 zonas) en cualquier monitor.
+        _mw, _mh, wax, way, waw, wah = wm.monitor_workarea_for_window(target)
         self._workarea = (wax, way, waw, wah)
-        zones = zones_for_monitor(mw, mh)
+        _ = zones_for_monitor(_mw, _mh)
 
-        self.add(self._build_ui(zones))
+        self._cat_buttons: dict[str, Gtk.Button] = {}
+        self._active_cat = "medios"
+        self._detail: Gtk.Box | None = None
+        self._detail_title: Gtk.Label | None = None
+        self.add(self._build_ui())
         self._apply_css()
 
         self.connect("key-press-event", self._on_key)
@@ -54,60 +61,127 @@ class TilingPopup(Gtk.Window):
 
     # --- construcción de la interfaz -------------------------------------
 
-    def _build_ui(self, zones: list[Zone]) -> Gtk.Widget:
-        # Las secciones se disponen en columnas lado a lado para mantener
-        # el popup compacto en altura.
-        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    def _build_ui(self) -> Gtk.Widget:
+        # Dos pasos: fila superior de categorías + detalle reemplazable.
+        # Cuartos (3 bloques 2x2) y dobles (matriz 2x2) se dibujan como
+        # bloques anidados con separadores; el resto como filas simples.
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         outer.set_border_width(10)
         outer.get_style_context().add_class("tiling-root")
 
-        base = [z for z in zones if z.group == "base"]
-        extra = [z for z in zones if z.group == "extra"]
+        cat_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        cat_bar.set_halign(Gtk.Align.CENTER)
+        for key, title in categories():
+            btn = Gtk.Button(label=title)
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+            btn.set_tooltip_text(title)
+            btn.get_style_context().add_class("tiling-cat")
+            # Paso 2 por hover y por clic (accesible en touchpad/Super+Z).
+            btn.connect("clicked", self._on_category, key)
+            btn.connect("enter-notify-event", self._on_category_hover, key)
+            cat_bar.add(btn)
+            self._cat_buttons[key] = btn
+        outer.add(cat_bar)
 
-        columns: list[Gtk.Widget] = [
-            self._section("Mitades y cuartos", [base[0:4], base[4:8]]),
-        ]
+        outer.add(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
-        if extra:
-            columns.append(self._section("Tercios, sextos y novenos", [
-                extra[0:3],    # tercios verticales
-                extra[3:6],    # tercios horizontales
-                extra[6:9],    # sextos fila superior
-                extra[9:12],   # sextos fila inferior
-                extra[12:15],  # novenos fila superior
-                extra[15:18],  # novenos fila central
-                extra[18:21],  # novenos fila inferior
-            ]))
-            columns.append(self._section("Dos tercios, dos sextos y dos novenos", [
-                extra[21:23],  # dos tercios (columnas dobles)
-                extra[23:25],  # dos tercios (filas dobles)
-                extra[25:27],  # dos sextos fila superior
-                extra[27:29],  # dos sextos fila inferior
-                extra[29:32],  # dos novenos horizontales, mitad izquierda
-                extra[32:35],  # dos novenos horizontales, mitad derecha
-                extra[35:38],  # dos novenos verticales, mitad superior
-                extra[38:41],  # dos novenos verticales, mitad inferior
-            ]))
+        self._detail_title = Gtk.Label(xalign=0.0)
+        self._detail_title.get_style_context().add_class("tiling-title")
+        outer.add(self._detail_title)
 
-        for i, col in enumerate(columns):
-            if i:
-                outer.add(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
-            col.set_valign(Gtk.Align.START)
-            outer.add(col)
+        self._detail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        self._detail.set_halign(Gtk.Align.CENTER)
+        outer.add(self._detail)
+
+        self._show_category(self._active_cat)
         return outer
 
-    def _section(self, title: str, rows: list[list[Zone]]) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-        lbl = Gtk.Label(label=title, xalign=0.0)
-        lbl.get_style_context().add_class("tiling-title")
-        box.add(lbl)
-        for row in rows:
+    def _on_category(self, _btn, key: str):
+        self._show_category(key)
+
+    def _on_category_hover(self, _w, _event, key: str):
+        # Hover despliega sin necesidad de clic; barato e idempotente.
+        if key != self._active_cat:
+            self._show_category(key)
+        return False
+
+    def _show_category(self, key: str):
+        self._active_cat = key
+        for k, btn in self._cat_buttons.items():
+            ctx = btn.get_style_context()
+            if k == key:
+                ctx.add_class("tiling-cat-active")
+            else:
+                ctx.remove_class("tiling-cat-active")
+        if self._detail_title is not None:
+            self._detail_title.set_text(CATEGORY_TITLES.get(key, key))
+        if self._detail is not None:
+            for child in list(self._detail.get_children()):
+                self._detail.remove(child)
+            blocks = category_blocks(key)
+            if blocks is not None:
+                self._render_blocks(blocks)
+            else:
+                for row in category_rows(key):
+                    hbox = Gtk.Box(
+                        orientation=Gtk.Orientation.HORIZONTAL, spacing=6
+                    )
+                    hbox.set_halign(Gtk.Align.CENTER)
+                    for zone in row:
+                        hbox.add(self._cell(zone))
+                    self._detail.add(hbox)
+            self._detail.show_all()
+            self._clamp_to_monitor()
+
+    def _sector_grid(self, sector: list[list[Zone]]) -> Gtk.Widget:
+        grid = Gtk.Grid()
+        grid.set_row_spacing(5)
+        grid.set_column_spacing(6)
+        grid.set_valign(Gtk.Align.START)
+        for r, srow in enumerate(sector):
+            for c, zone in enumerate(srow):
+                grid.attach(self._cell(zone), c, r, 1, 1)
+        return grid
+
+    def _render_blocks(self, blocks: list[list[list[list[Zone]]]]):
+        """Dibuja la matriz principal con separadores entre sectores."""
+        assert self._detail is not None
+        for mi, macro_row in enumerate(blocks):
+            if mi > 0:
+                self._detail.add(
+                    Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+                )
             hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             hbox.set_halign(Gtk.Align.CENTER)
-            for zone in row:
-                hbox.add(self._cell(zone))
-            box.add(hbox)
-        return box
+            hbox.set_valign(Gtk.Align.START)
+            for sj, sector in enumerate(macro_row):
+                if sj > 0:
+                    hbox.add(
+                        Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+                    )
+                hbox.add(self._sector_grid(sector))
+            self._detail.add(hbox)
+
+    def _clamp_to_monitor(self):
+        """Mantiene el popup entero dentro de un monitor tras cambiar
+        de categoría (el detalle de cada categoría mide distinto)."""
+        try:
+            self.realize()
+            win = self.get_window()
+            if win is None:
+                return
+            ox, oy = win.get_position()
+            # El tamaño pedido manda: tras reemplazar el detalle, el
+            # tamaño real aún puede ser el de la categoría anterior.
+            req = self.get_preferred_size()[1]
+            pw, ph = self.get_size()
+            pw = max(pw, req.width)
+            ph = max(ph, req.height)
+            x, y = placement.place(ox, oy, pw, ph, wm.all_workareas())
+            if (x, y) != (ox, oy):
+                self.move(x, y)
+        except Exception:
+            pass
 
     def _cell(self, zone: Zone) -> Gtk.Widget:
         btn = Gtk.Button()
@@ -154,6 +228,9 @@ class TilingPopup(Gtk.Window):
         .tiling-title { color: #c9ccd1; font-size: 11px; font-weight: bold; }
         .tiling-cell { padding: 2px; border-radius: 6px; }
         .tiling-cell:hover { background-color: rgba(255,255,255,0.10); }
+        .tiling-cat { color: #c9ccd1; padding: 4px 8px; border-radius: 6px; }
+        .tiling-cat:hover { background-color: rgba(255,255,255,0.10); }
+        .tiling-cat-active { background-color: rgba(255,255,255,0.16); }
         """
         provider = Gtk.CssProvider()
         provider.load_from_data(css)
@@ -171,9 +248,16 @@ class TilingPopup(Gtk.Window):
 
     def _place(self, anchor_rect):
         """Coloca el popup debajo del botón (anchor_rect = x,y,w,h) o, si
-        no hay ancla, centrado bajo el borde superior de la ventana."""
+        no hay ancla, centrado bajo el borde superior de la ventana.
+
+        La posición resultante se corrige con `placement.place`, de modo
+        que el popup queda siempre completo dentro del área de trabajo de
+        un único monitor (el de la izquierda si quedaría a caballo)."""
         self.realize()
+        req = self.get_preferred_size()[1]
         pw, ph = self.get_size()
+        pw = max(pw, req.width)
+        ph = max(ph, req.height)
         if anchor_rect is not None:
             ax, ay, aw, ah = anchor_rect
             x = ax + aw // 2 - pw // 2
@@ -182,12 +266,9 @@ class TilingPopup(Gtk.Window):
             fx, fy, fw, _fh = self.target.get_geometry()
             x = fx + fw // 2 - pw // 2
             y = fy + 40
-        # No salirse del monitor.
-        mon = Gdk.Display.get_default().get_monitor_at_point(x + pw // 2, y)
-        if mon:
-            g = mon.get_geometry()
-            x = max(g.x + 4, min(x, g.x + g.width - pw - 4))
-            y = max(g.y + 4, min(y, g.y + g.height - ph - 4))
+        # Nunca parcialmente fuera de pantalla: si la posición deseada
+        # cruza dos monitores, el popup entra entero en el de la izquierda.
+        x, y = placement.place(x, y, pw, ph, wm.all_workareas())
         self.move(x, y)
 
     def _on_key(self, _w, event):
