@@ -14,8 +14,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
-from . import placement, wm
-from .layouts import CATEGORY_TITLES, Zone, categories, category_blocks, category_rows, zones_for_monitor
+from . import placement, state, wm
+from .layouts import Zone, categories, category_blocks, category_rows, zones_for_monitor
 
 _CELL_W = 52
 _CELL_H = 34
@@ -46,9 +46,12 @@ class TilingPopup(Gtk.Window):
         _ = zones_for_monitor(_mw, _mh)
 
         self._cat_buttons: dict[str, Gtk.Button] = {}
-        self._active_cat = "medios"
+        # Arranca en el grupo elegido la última vez (el botón activo ya
+        # indica cuál es, así que el popup no repite el título).
+        self._active_cat = state.last_category(
+            [k for k, _t in categories()], "medios"
+        )
         self._detail: Gtk.Box | None = None
-        self._detail_title: Gtk.Label | None = None
         self.add(self._build_ui())
         self._apply_css()
 
@@ -74,7 +77,6 @@ class TilingPopup(Gtk.Window):
         for key, title in categories():
             btn = Gtk.Button(label=title)
             btn.set_relief(Gtk.ReliefStyle.NONE)
-            btn.set_tooltip_text(title)
             btn.get_style_context().add_class("tiling-cat")
             # Paso 2 por hover y por clic (accesible en touchpad/Super+Z).
             btn.connect("clicked", self._on_category, key)
@@ -85,10 +87,6 @@ class TilingPopup(Gtk.Window):
 
         outer.add(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
-        self._detail_title = Gtk.Label(xalign=0.0)
-        self._detail_title.get_style_context().add_class("tiling-title")
-        outer.add(self._detail_title)
-
         self._detail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         self._detail.set_halign(Gtk.Align.CENTER)
         outer.add(self._detail)
@@ -97,7 +95,10 @@ class TilingPopup(Gtk.Window):
         return outer
 
     def _on_category(self, _btn, key: str):
+        # Solo el clic fija el grupo recordado; el hover únicamente
+        # previsualiza.
         self._show_category(key)
+        state.set_last_category(key)
 
     def _on_category_hover(self, _w, _event, key: str):
         # Hover despliega sin necesidad de clic; barato e idempotente.
@@ -113,8 +114,6 @@ class TilingPopup(Gtk.Window):
                 ctx.add_class("tiling-cat-active")
             else:
                 ctx.remove_class("tiling-cat-active")
-        if self._detail_title is not None:
-            self._detail_title.set_text(CATEGORY_TITLES.get(key, key))
         if self._detail is not None:
             for child in list(self._detail.get_children()):
                 self._detail.remove(child)
@@ -225,7 +224,6 @@ class TilingPopup(Gtk.Window):
             border-radius: 12px;
             border: 1px solid rgba(255,255,255,0.08);
         }
-        .tiling-title { color: #c9ccd1; font-size: 11px; font-weight: bold; }
         .tiling-cell { padding: 2px; border-radius: 6px; }
         .tiling-cell:hover { background-color: rgba(255,255,255,0.10); }
         .tiling-cat { color: #c9ccd1; padding: 4px 8px; border-radius: 6px; }
@@ -277,6 +275,7 @@ class TilingPopup(Gtk.Window):
         return False
 
     def _on_pick(self, _btn, zone: Zone):
+        state.set_last_category(self._active_cat)
         x, y, w, h = zone.to_pixels(*self._workarea)
         wm.apply_zone(self.target, x, y, w, h)
         self.destroy()
