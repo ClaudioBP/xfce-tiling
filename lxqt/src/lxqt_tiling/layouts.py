@@ -130,8 +130,8 @@ _EXTRA: list[Zone] = [
 
 # --- Categorías del popup en dos pasos (T8) ---------------------------------
 #
-# El popup muestra arriba una fila de categorías y abajo solo el detalle
-# de la categoría activa (reemplazo, ancho fijo). Las 57 zonas se reparten
+# El popup muestra arriba solo el detalle de la categoría activa y abajo
+# una fila de categorías (reemplazo, ancho fijo). Las 57 zonas se reparten
 # en 6 categorías; "dobles" agrupa las 20 combinaciones dobles.
 
 CATEGORY_ORDER: list[str] = [
@@ -240,7 +240,7 @@ def category_rows(key: str) -> list[list[Zone]]:
 
 
 def categories() -> list[tuple[str, str]]:
-    """Pares (clave, título) en el orden de la fila superior."""
+    """Pares (clave, título) en el orden de la fila inferior."""
     return [(k, CATEGORY_TITLES[k]) for k in CATEGORY_ORDER]
 
 

@@ -1,8 +1,8 @@
 """Ventana emergente con la rejilla de zonas de tiling (dos pasos).
 
-Arriba: fila de categorías (Medios, Tercios, Cuartos, Sextos, Novenos,
-Dobles). Abajo: detalle de la categoría activa, que se reemplaza al
-pasar el puntero o hacer clic (estilo "Snap Layouts" de Windows 11).
+Arriba: detalle de la categoría activa, que se reemplaza al pasar el
+puntero o hacer clic (estilo "Snap Layouts" de Windows 11). Abajo: fila
+de categorías (Medios, Tercios, Cuartos, Sextos, Novenos, Dobles).
 Al hacer clic en una zona se coloca la ventana objetivo en esa zona.
 """
 
@@ -65,12 +65,18 @@ class TilingPopup(Gtk.Window):
     # --- construcción de la interfaz -------------------------------------
 
     def _build_ui(self) -> Gtk.Widget:
-        # Dos pasos: fila superior de categorías + detalle reemplazable.
+        # Dos pasos: detalle reemplazable arriba + fila inferior de categorías.
         # Cuartos (3 bloques 2x2) y dobles (matriz 2x2) se dibujan como
         # bloques anidados con separadores; el resto como filas simples.
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         outer.set_border_width(10)
         outer.get_style_context().add_class("tiling-root")
+
+        self._detail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        self._detail.set_halign(Gtk.Align.CENTER)
+        outer.add(self._detail)
+
+        outer.add(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
         cat_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         cat_bar.set_halign(Gtk.Align.CENTER)
@@ -84,12 +90,6 @@ class TilingPopup(Gtk.Window):
             cat_bar.add(btn)
             self._cat_buttons[key] = btn
         outer.add(cat_bar)
-
-        outer.add(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
-
-        self._detail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-        self._detail.set_halign(Gtk.Align.CENTER)
-        outer.add(self._detail)
 
         self._show_category(self._active_cat)
         return outer
